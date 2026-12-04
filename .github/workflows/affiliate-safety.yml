@@ -1,0 +1,37 @@
+name: Affiliate diagnostics safety
+on:
+  push:
+    branches: [feature/affiliate-secret-safety]
+  pull_request:
+    paths:
+      - patches/apply_v060.py
+      - patches/test_pampadu_diagnostics.py
+      - patches/apply_v061.py
+      - patches/test_live_home.py
+      - Dockerfile.render
+permissions:
+  contents: read
+jobs:
+  safety:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 patches/test_pampadu_diagnostics.py
+      - name: Build full patched backend
+        run: docker build -f Dockerfile.render -t smartbuy-affiliate-check .
+      - name: Test live-only homepage on isolated test database
+        run: docker run --rm --network none -e PYTHONPATH=/app/backend smartbuy-affiliate-check python /app/patches/test_live_home.py
+      - name: Prepare Android source without production secrets
+        run: |
+          unzip -oq SMART_BUY_AI_v0_5_2_GitHub_Source_SAFE.zip -d .
+          for p in 053 054 055 056 057 058 059 0510 0511 0514 0515 0522 0524; do python patches/apply_v${p}.py; done
+          python patches/apply_v061.py --android
+          ! grep -F 'products.add(new Product(' app/src/main/java/com/smartbuy/ai/MainActivity.java
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compile Android debug without release keys
+        run: gradle assembleDebug

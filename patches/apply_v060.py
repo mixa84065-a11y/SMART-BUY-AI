@@ -17,6 +17,7 @@ def _smartbuy_add_pampadu_feeds():
     configured = str(getattr(settings, "public_feed_urls", "") or "").strip().rstrip(";")
     additions = []
     env_sources = (
+        ("rivegauche", "PAMPADU_RIVE_GAUCHE_FEED_URL"),
         ("hoff", "PAMPADU_HOFF_FEED_URL"),
         ("cozy_home", "PAMPADU_COZY_HOME_FEED_URL"),
         ("adamas", "PAMPADU_ADAMAS_FEED_URL"),
@@ -68,6 +69,8 @@ _SMARTBUY_FEED_IMPORT_STATE = {
     "started_at": None,
     "finished_at": None,
     "detail": "Автоимпорт ожидает запуска backend.",
+    "configured": None,
+    "imported": None,
 }
 
 async def _smartbuy_pampadu_import_worker():
@@ -78,6 +81,8 @@ async def _smartbuy_pampadu_import_worker():
     _SMARTBUY_FEED_IMPORT_STATE["status"] = "running"
     _SMARTBUY_FEED_IMPORT_STATE["started_at"] = _smartbuy_datetime.now(_smartbuy_timezone.utc).isoformat()
     _SMARTBUY_FEED_IMPORT_STATE["detail"] = "Запущен штатный импорт настроенных товарных фидов."
+    _SMARTBUY_FEED_IMPORT_STATE["configured"] = None
+    _SMARTBUY_FEED_IMPORT_STATE["imported"] = None
     db_generator = None
     try:
         refresh = globals().get("_refresh_configured_feeds")
@@ -111,16 +116,17 @@ async def _smartbuy_pampadu_import_worker():
         if _smartbuy_inspect.isawaitable(result):
             import asyncio as _smartbuy_asyncio
             result = await _smartbuy_asyncio.wait_for(result, timeout=55)
+        if isinstance(result, dict):
+            for key in ("configured", "imported"):
+                value = result.get(key)
+                _SMARTBUY_FEED_IMPORT_STATE[key] = value if type(value) is int and value >= 0 else None
         _SMARTBUY_FEED_IMPORT_STATE["status"] = "completed"
-        _SMARTBUY_FEED_IMPORT_STATE["detail"] = (
-            str(result)[:800] if result is not None
-            else "Штатная функция импорта завершилась без исключения."
-        )
-        logger.info("SMART BUY AI Pampadu startup import completed: %s", _SMARTBUY_FEED_IMPORT_STATE["detail"])
-    except Exception as exc:
+        _SMARTBUY_FEED_IMPORT_STATE["detail"] = "Штатная функция импорта завершилась; количество и свежесть товаров требуют отдельной проверки."
+        logger.info("SMART BUY AI Pampadu startup import completed")
+    except Exception:
         _SMARTBUY_FEED_IMPORT_STATE["status"] = "error"
-        _SMARTBUY_FEED_IMPORT_STATE["detail"] = type(exc).__name__ + ": " + str(exc)[:700]
-        logger.exception("SMART BUY AI Pampadu startup import failed")
+        _SMARTBUY_FEED_IMPORT_STATE["detail"] = "Импорт завершился ошибкой. Проверьте конфигурацию и доступность разрешённого источника."
+        logger.warning("SMART BUY AI Pampadu startup import failed")
     finally:
         if db_generator is not None:
             try:
@@ -132,7 +138,9 @@ async def _smartbuy_pampadu_import_worker():
 
 @app.get("/v1/sources/import-status")
 async def smartbuy_feed_import_status():
-    return dict(_SMARTBUY_FEED_IMPORT_STATE)
+    state = _SMARTBUY_FEED_IMPORT_STATE
+    # Public status must never return importer objects, URLs, exception text or secrets.
+    return {key: state.get(key) for key in ("status", "started_at", "finished_at", "configured", "imported")}
 '''
     main.write_text(source, encoding="utf-8")
 
@@ -157,8 +165,8 @@ async def _smartbuy_log_import_diagnostics():
     state = globals().get("_SMARTBUY_FEED_IMPORT_STATE", {})
     refresh = globals().get("_refresh_configured_feeds")
     logger.info(
-        "SMART BUY AI import diagnostics: enabled=%s importer_found=%s state=%s detail=%s",
-        enabled, callable(refresh), state.get("status", "missing"), str(state.get("detail", ""))[:500]
+        "SMART BUY AI import diagnostics: enabled=%s importer_found=%s state=%s",
+        enabled, callable(refresh), state.get("status", "missing")
     )
 '''
     main.write_text(source, encoding="utf-8")
