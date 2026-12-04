@@ -35,6 +35,7 @@ RUN mkdir -p /app \
     && python patches/apply_v0523.py \
     && python patches/apply_v0524.py \
     && python patches/apply_v060.py \
+    && python patches/apply_v061.py --backend \
     && rm -f /tmp/smartbuy-source.zip
 
 WORKDIR /app/backend
