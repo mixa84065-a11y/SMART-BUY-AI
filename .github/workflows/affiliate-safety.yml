@@ -1,7 +1,7 @@
 name: Affiliate diagnostics safety
 on:
   push:
-    branches: [feature/affiliate-secret-safety]
+    branches: [feature/affiliate-secret-safety, feature/multi-feed-recovery]
   pull_request:
     paths:
       - patches/apply_v060.py
@@ -9,6 +9,8 @@ on:
       - patches/apply_v061.py
       - patches/test_live_home.py
       - Dockerfile.render
+      - patches/apply_v062.py
+      - patches/test_multi_feed_recovery.py
 permissions:
   contents: read
 jobs:
@@ -22,6 +24,8 @@ jobs:
         run: docker build -f Dockerfile.render -t smartbuy-affiliate-check .
       - name: Test live-only homepage on isolated test database
         run: docker run --rm --network none -e PYTHONPATH=/app/backend smartbuy-affiliate-check python /app/patches/test_live_home.py
+      - name: Test multi-store imports using isolated synthetic data
+        run: docker run --rm --network none -e PYTHONPATH=/app/backend smartbuy-affiliate-check python /app/patches/test_multi_feed_recovery.py
       - name: Prepare Android source without production secrets
         run: |
           unzip -oq SMART_BUY_AI_v0_5_2_GitHub_Source_SAFE.zip -d .
