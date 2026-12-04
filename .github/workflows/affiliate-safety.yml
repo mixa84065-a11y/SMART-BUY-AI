@@ -1,0 +1,17 @@
+name: Affiliate diagnostics safety
+on:
+  push:
+    branches: [feature/affiliate-secret-safety]
+  pull_request:
+    paths:
+      - patches/apply_v060.py
+      - patches/test_pampadu_diagnostics.py
+permissions:
+  contents: read
+jobs:
+  safety:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 patches/test_pampadu_diagnostics.py
