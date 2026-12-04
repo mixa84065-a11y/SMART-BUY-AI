@@ -35,16 +35,18 @@ def main():
             try:
                 with patch.dict(os.environ,{"PAMPADU_AUTO_IMPORT_ON_STARTUP":"true"},clear=True):
                     exec(compile(path.read_text(encoding="utf-8"),str(path),"exec"),ns)
-                    ns["_refresh_configured_feeds"]=lambda db:{"url":fake}
+                    ns["_refresh_configured_feeds"]=lambda db:{"url":fake,"configured":1,"imported":3}
                     asyncio.run(ns["_smartbuy_pampadu_import_worker"]())
                     result=asyncio.run(ns["smartbuy_feed_import_status"]())
                     assert result["status"]=="completed"
-                    assert set(result)=={"status","started_at","finished_at"}
+                    assert set(result)=={"status","started_at","finished_at","configured","imported"}
+                    assert result["configured"]==1 and result["imported"]==3
                     def broken(db):raise RuntimeError(fake)
                     ns["_refresh_configured_feeds"]=broken
                     asyncio.run(ns["_smartbuy_pampadu_import_worker"]())
                     result=asyncio.run(ns["smartbuy_feed_import_status"]())
                     assert result["status"]=="error"
+                    assert result["imported"] is None
                     assert "FAKE_TEST_SECRET" not in repr(result)+logs.getvalue()+repr(ns["_SMARTBUY_FEED_IMPORT_STATE"])
             finally:
                 logger.removeHandler(handler)
