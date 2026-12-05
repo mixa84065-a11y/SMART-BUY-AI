@@ -48,3 +48,23 @@ jobs:
               assert 'parse_spooled_feed' in (work / 'backend/app/discovery.py').read_text()
               assert 'row_filter=lambda' in (work / 'backend/app/main.py').read_text()
           PY
+      - name: Verify actual catalog parser and existing discovery tests
+        working-directory: /app/backend
+        run: |
+          python -m pip install --disable-pip-version-check --no-input -r requirements.txt
+          python -m pytest -q tests/test_discovery.py
+          python - <<'PY'
+          import io
+          from app.discovery import parse_yml_or_rss, parse_csv_feed
+          from app.low_memory_feed import parse_spooled_feed
+          xml = b'''<yml_catalog><shop><categories><category id="10">Books</category></categories><offers>
+          <offer id="sku-1" available="true"><name>Book</name><price>100</price><currencyId>RUB</currencyId><categoryId>10</categoryId><url>https://shop.example/1</url><delivery-options><option cost="0"/></delivery-options></offer>
+          <offer id="sku-2" available="false"><name>Another book</name><price>200</price><currencyId>RUB</currencyId><url>https://shop.example/2</url></offer>
+          </offers></shop></yml_catalog>'''
+          expected = parse_yml_or_rss(xml.decode(), "test")
+          actual = parse_spooled_feed(io.BytesIO(xml), "test", "text/xml", "/feed", parse_yml_or_rss, parse_csv_feed)
+          assert actual == expected, "streaming first-wave parser changed the actual row fields"
+          selected = parse_spooled_feed(io.BytesIO(xml), "test", "text/xml", "/feed", parse_yml_or_rss, parse_csv_feed, lambda r:r["in_stock"] is True)
+          assert len(selected) == 1 and selected[0]["external_id"] == "sku-1"
+          print("Actual SmartBuy parser equivalence and stock filtering passed.")
+          PY
