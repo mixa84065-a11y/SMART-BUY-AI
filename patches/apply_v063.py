@@ -19,14 +19,38 @@ if len(functions) != 1:
 fn = functions[0]
 lines = s.splitlines(keepends=True)
 fragment = "".join(lines[fn.lineno-1:fn.end_lineno])
+# Find the exact empty list assigned to chunks, even in a tuple or a
+# semicolon-separated statement; retain the rest of the original source.
+parsed = ast.parse(fragment)
+buffers = []
+def find_buffer(target, value):
+    if isinstance(target, ast.Name) and target.id == "chunks":
+        if (isinstance(value, ast.List) and not value.elts) or (
+            isinstance(value, ast.Call) and isinstance(value.func, ast.Name)
+            and value.func.id == "list" and not value.args and not value.keywords):
+            buffers.append(value)
+    elif isinstance(target, (ast.Tuple, ast.List)) and isinstance(value, (ast.Tuple, ast.List)):
+        for t, v in zip(target.elts, value.elts):
+            find_buffer(t, v)
+for node in ast.walk(parsed):
+    if isinstance(node, ast.Assign):
+        for target in node.targets:
+            find_buffer(target, node.value)
+    elif isinstance(node, ast.AnnAssign):
+        find_buffer(node.target, node.value)
+if len(buffers) != 1:
+    raise SystemExit("Unexpected fetch buffer declaration")
+buffer = buffers[0]
+parts = fragment.splitlines(keepends=True)
+def offset(line, column):
+    return sum(len(x) for x in parts[:line-1]) + len(parts[line-1].encode("utf-8")[:column].decode("utf-8"))
+start = offset(buffer.lineno, buffer.col_offset)
+end = offset(buffer.end_lineno, buffer.end_col_offset)
+fragment = fragment[:start] + "_feed_tempfile.TemporaryFile(mode='w+b')" + fragment[end:]
 header, body = fragment.split("\n", 1)
 header = replace(header, "url: str)", "url: str, *, row_filter=None)")
 # Existing network checks, redirect policy, timeout, size check and client
 # configuration are preserved. Only storage and decoding change.
-body, n = re.subn(r"(?m)^([ \t]*)chunks(?:[ \t]*:[^\n=]+)?[ \t]*=[ \t]*\[\][ \t]*$",
-                  r"\1chunks = _feed_tempfile.TemporaryFile(mode='w+b')", body)
-if n != 1:
-    raise SystemExit("Unexpected fetch buffer declaration")
 if body.count("chunks.append(") != 1:
     raise SystemExit("Unexpected fetch buffer write")
 body = body.replace("chunks.append(", "chunks.write(", 1)
