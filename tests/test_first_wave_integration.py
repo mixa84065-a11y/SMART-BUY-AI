@@ -1,5 +1,6 @@
 """Synthetic integration test only: no partner URLs, production data or network."""
 import asyncio
+import inspect
 import io
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
@@ -18,6 +19,7 @@ def synthetic_xml(source, count):
     return ("<yml_catalog><shop><offers>"+offers+"</offers></shop></yml_catalog>").encode()
 
 def test_full_first_wave_and_idempotency(monkeypatch, tmp_path):
+    print("SYNTHETIC IMPORTER SOURCE:", inspect.getsource(main.import_partner_feed))
     engine = create_engine("sqlite:///" + str(tmp_path / "synthetic.sqlite3"))
     main.Offer.__table__.metadata.create_all(engine)
     failed = set()
@@ -44,7 +46,7 @@ def test_full_first_wave_and_idempotency(monkeypatch, tmp_path):
             assert by_source["hoff"]["status"] == "partial"
             assert by_source["hoff"]["imported"] == 100
             assert by_source["rivegauche"]["imported"] == 2
-            assert len(db.scalars(select(main.Offer)).all()) == 120
+            assert len(db.scalars(select(main.Offer)).all()) == 120, [(r["source"],r["status"],r["code"],r["imported"]) for r in result["results"]]
             failed.clear()
             result = asyncio.run(main._refresh_configured_feeds(db, force=True))
             assert result["configured"] == 12
