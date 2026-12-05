@@ -1,0 +1,81 @@
+name: Low-memory feed recovery
+on:
+  push:
+    branches: [feature/low-memory-feed-recovery]
+    paths:
+      - 'patches/low_memory_feed.py'
+      - 'patches/apply_v063.py'
+      - 'tests/test_low_memory_feed.py'
+      - 'tests/test_first_wave_integration.py'
+      - 'tests/test_multi_feed_recovery.py'
+      - 'Dockerfile.render'
+      - '.github/workflows/low-memory-feed.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test large bounded XML feed with memory ceiling
+        run: |
+          ulimit -v 450000
+          python -m unittest discover -s tests -p test_low_memory_feed.py -v
+      - name: Materialize actual backend and apply all version patches
+        run: |
+          sudo install -d -o "$(id -u)" -g "$(id -g)" /app
+          python - <<'PY'
+          from pathlib import Path
+          import re, shutil, subprocess, tempfile, zipfile
+          root = Path.cwd()
+          work = Path('/app')
+          assert not any(work.iterdir()), 'CI /app must be empty'
+          if True:
+              with zipfile.ZipFile(root / 'SMART_BUY_AI_v0_5_2_GitHub_Source_SAFE.zip') as archive:
+                  archive.extractall(work)
+              shutil.copytree(root / 'patches', work / 'patches', dirs_exist_ok=True)
+              dockerfile = (root / 'Dockerfile.render').read_text()
+              commands = re.findall(r'python (patches/apply_v[0-9]+\.py)( --backend)?', dockerfile)
+              assert commands and commands[-1][0] == 'patches/apply_v063.py', commands
+              for path, flag in commands:
+                  subprocess.run(['python', path] + (['--backend'] if flag else []), cwd=work, check=True)
+              subprocess.run(['python', '-m', 'compileall', '-q', 'backend/app'], cwd=work, check=True)
+              assert 'parse_spooled_feed' in (work / 'backend/app/discovery.py').read_text()
+              assert 'row_filter=lambda' in (work / 'backend/app/main.py').read_text()
+          PY
+      - name: Verify actual catalog parser and existing discovery tests
+        working-directory: /app/backend
+        run: |
+          python -m pip install --disable-pip-version-check --no-input -r requirements.txt
+          python -m pytest -q tests/test_discovery.py
+          python - <<'PY'
+          import io
+          from app.discovery import parse_yml_or_rss, parse_csv_feed
+          from app.low_memory_feed import parse_spooled_feed
+          xml = b'''<yml_catalog><shop><categories><category id="10">Books</category></categories><offers>
+          <offer id="sku-1" available="true"><name>Book</name><price>100</price><currencyId>RUB</currencyId><categoryId>10</categoryId><url>https://shop.example/1</url><delivery-options><option cost="0"/></delivery-options></offer>
+          <offer id="sku-2" available="false"><name>Another book</name><price>200</price><currencyId>RUB</currencyId><url>https://shop.example/2</url></offer>
+          </offers></shop></yml_catalog>'''
+          expected = parse_yml_or_rss(xml.decode(), "test")
+          actual = parse_spooled_feed(io.BytesIO(xml), "test", "text/xml", "/feed", parse_yml_or_rss, parse_csv_feed)
+          assert actual == expected, "streaming first-wave parser changed the actual row fields"
+          selected = parse_spooled_feed(io.BytesIO(xml), "test", "text/xml", "/feed", parse_yml_or_rss, parse_csv_feed, lambda r:r["in_stock"] is True)
+          assert len(selected) == 1 and selected[0]["external_id"] == "sku-1"
+          print("Actual SmartBuy parser equivalence and stock filtering passed.")
+          PY
+      - name: Test full import and homepage using disposable SQLite
+        working-directory: /app/backend
+        env:
+          DATABASE_URL: sqlite:////tmp/smartbuy-ci-unused.sqlite3
+          PAMPADU_AUTO_IMPORT_ON_STARTUP: 'false'
+          FEED_REGISTRY_URL: ''
+        run: |
+          cp "$GITHUB_WORKSPACE/tests/test_first_wave_integration.py" tests/
+          python -m pytest -q tests/test_first_wave_integration.py

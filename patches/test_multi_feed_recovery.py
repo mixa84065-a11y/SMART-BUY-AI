@@ -22,7 +22,7 @@ def run():
         else:raise AssertionError("Unsafe DTD accepted")
     sources=("rivegauche","hoff","cozy_home","adamas","dogeat","ekonika","koleso","citilink","thomas_munz","goldapple","shopping_live","bethowen")
     main.settings.public_feed_urls=";".join(f"{s}=https://example.invalid/{s}" for s in sources)
-    async def fetch(source,url):
+    async def fetch(source,url,*,row_filter=None):
         if source=="cozy_home":raise TimeoutError("SYNTHETIC_PRIVATE_URL")
         rows=[{"external_id":str(i),"title":f"Synthetic {source} {i}","price":100+i,"currency":"RUR","in_stock":True,"url":f"https://shop.example/{source}/{i}"} for i in range(101 if source=="hoff" else 2)]
         return [{"external_id":"invalid","title":"x","price":-1}]+rows+[rows[0]]
@@ -33,7 +33,7 @@ def run():
         result=asyncio.run(main._refresh_configured_feeds(db,force=True))
         assert result["configured"]==12
         by={x["source"]:x for x in result["results"]}
-        assert by["hoff"]["status"]=="partial" and by["hoff"]["imported"]==100
+        assert by["hoff"]["status"]=="partial" and by["hoff"]["imported"]==100, by["hoff"]
         assert by["cozy_home"]["code"]=="fetch_timeout" and by["cozy_home"]["imported"]==0
         assert all(by[s]["imported"]==2 for s in sources if s not in ("hoff","cozy_home"))
         assert "SYNTHETIC_PRIVATE_URL" not in repr(result)
