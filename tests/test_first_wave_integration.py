@@ -1,6 +1,5 @@
 """Synthetic integration test only: no partner URLs, production data or network."""
 import asyncio
-import inspect
 import io
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
@@ -19,7 +18,6 @@ def synthetic_xml(source, count):
     return ("<yml_catalog><shop><offers>"+offers+"</offers></shop></yml_catalog>").encode()
 
 def test_full_first_wave_and_idempotency(monkeypatch, tmp_path):
-    print("SYNTHETIC IMPORTER SOURCE:", inspect.getsource(main.import_partner_feed))
     engine = create_engine("sqlite:///" + str(tmp_path / "synthetic.sqlite3"))
     main.Offer.__table__.metadata.create_all(engine)
     failed = set()
@@ -32,6 +30,9 @@ def test_full_first_wave_and_idempotency(monkeypatch, tmp_path):
         count = 103 if source == "hoff" else 2
         return parse_spooled_feed(io.BytesIO(synthetic_xml(source, count)), source, "text/xml", "/feed",
                                   discovery.parse_yml_or_rss, discovery.parse_csv_feed, row_filter)
+    # Mirror the environment-backed allowlist used by the real startup hook.
+    # The mock fetch registry alone does not grant write permission.
+    monkeypatch.setattr(main.settings, "public_feed_urls", ";".join(f"{s}=https://feed.example/{s}" for s in SOURCES))
     monkeypatch.setattr(main, "_configured_feeds", configured)
     monkeypatch.setattr(main, "fetch_feed", fetch)
     monkeypatch.setattr(main, "_feed_refresh_state", {})
