@@ -1,0 +1,48 @@
+name: Low-memory feed recovery
+on:
+  push:
+    branches: [feature/low-memory-feed-recovery]
+    paths:
+      - 'patches/low_memory_feed.py'
+      - 'patches/apply_v063.py'
+      - 'tests/test_low_memory_feed.py'
+      - 'Dockerfile.render'
+      - '.github/workflows/low-memory-feed.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test large bounded XML feed with memory ceiling
+        run: |
+          ulimit -v 450000
+          python -m unittest discover -s tests -p test_low_memory_feed.py -v
+      - name: Materialize actual backend and apply all version patches
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import re, shutil, subprocess, tempfile, zipfile
+          root = Path.cwd()
+          with tempfile.TemporaryDirectory() as tmp:
+              work = Path(tmp)
+              with zipfile.ZipFile(root / 'SMART_BUY_AI_v0_5_2_GitHub_Source_SAFE.zip') as archive:
+                  archive.extractall(work)
+              shutil.copytree(root / 'patches', work / 'patches', dirs_exist_ok=True)
+              dockerfile = (root / 'Dockerfile.render').read_text()
+              commands = re.findall(r'python (patches/apply_v[0-9]+\.py)( --backend)?', dockerfile)
+              assert commands and commands[-1][0] == 'patches/apply_v063.py', commands
+              for path, flag in commands:
+                  subprocess.run(['python', path] + (['--backend'] if flag else []), cwd=work, check=True)
+              subprocess.run(['python', '-m', 'compileall', '-q', 'backend/app'], cwd=work, check=True)
+              assert 'parse_spooled_feed' in (work / 'backend/app/discovery.py').read_text()
+              assert 'row_filter=lambda' in (work / 'backend/app/main.py').read_text()
+          PY
