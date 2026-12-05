@@ -7,6 +7,7 @@ on:
       - 'patches/apply_v063.py'
       - 'tests/test_low_memory_feed.py'
       - 'tests/test_first_wave_integration.py'
+      - 'tests/test_multi_feed_recovery.py'
       - 'Dockerfile.render'
       - '.github/workflows/low-memory-feed.yml'
   workflow_dispatch:
